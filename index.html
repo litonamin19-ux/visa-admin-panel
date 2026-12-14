@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Visa Immigration Center - Admin</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+body{font-family:Arial,sans-serif;color:#222;margin:0;padding:20px;background:#f5f7f6}
+.wrap{max-width:950px;margin:20px auto}
+header{background:#075b46;color:white;padding:20px;border-radius:10px}
+.box{background:white;border:1px solid #ddd;border-radius:10px;padding:20px;margin:20px 0}
+input,textarea{width:100%;padding:12px;margin:8px 0 15px;box-sizing:border-box}
+button{padding:11px 17px;border:0;border-radius:5px;background:#087f5b;color:white;cursor:pointer;margin:4px}
+.danger{background:#b42318}
+.secondary{background:#666}
+.record{border-top:1px solid #ddd;padding:15px 0;overflow-wrap:anywhere}
+#message{overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<h2>Visa Immigration Center</h2>
+<p>Admin Dashboard</p>
+</header>
+
+<div id="loginBox" class="box">
+<h3>Admin Login</h3>
+<label>Email Address</label>
+<input id="email" type="email" placeholder="Admin email">
+<label>Password</label>
+<input id="password" type="password" placeholder="Password">
+<button id="login">Login</button>
+</div>
+
+<div id="dashboard" hidden>
+<div class="box">
+<button id="logout" class="danger">Logout</button>
+<h3 id="formTitle">Add New Record</h3>
+<input id="recordId" type="hidden">
+<label>Passport Number</label>
+<input id="passport" placeholder="Passport number">
+<label>Summary</label>
+<textarea id="summary" placeholder="Short summary"></textarea>
+<label>Details</label>
+<textarea id="details" rows="6" placeholder="Full details"></textarea>
+<label>Photos and PDF files (multiple allowed)</label>
+<input id="files" type="file" multiple accept="image/*,application/pdf">
+<button id="save">Save Record</button>
+<button id="cancel" class="secondary" hidden>Cancel Edit</button>
+</div>
+
+<div class="box">
+<h3>Search Records</h3>
+<input id="search" placeholder="Search by passport number">
+<button id="find">Search</button>
+<button id="showAll" class="secondary">Show All</button>
+<div id="records"></div>
+</div>
+</div>
+<p id="message"></p>
+</div>
+
+<script>
+(async function(){
+const SUPABASE_URL="https://yhazqomkgvkhyiimlxwa.supabase.co";
+const SUPABASE_KEY="sb_publishable_6UGicUskV6BY5nWmpAeiWg_uO934oTc";
+const ADMIN_UID="d84bc144-fb8b-429a-abe2-f3dc2461ff48";
+
+const db=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const $=id=>document.getElementById(id);
+let currentUser=null;
+
+function message(t){$("message").textContent=t;}
+
+async function checkSession(){
+const {data,error}=await db.auth.getSession();
+if(error){message(error.message);return;}
+if(data.session && data.session.user.id===ADMIN_UID){
+currentUser=data.session.user;
+$("loginBox").hidden=true;
+$("dashboard").hidden=false;
+await loadRecords();
+}else{
+currentUser=null;
+$("loginBox").hidden=false;
+$("dashboard").hidden=true;
+}
+}
+
+$("login").onclick=async()=>{
+const email=$("email").value.trim();
+const password=$("password").value;
+if(!email||!password){message("Enter email and password.");return;}
+$("login").disabled=true;
+message("Checking login...");
+try{
+const {data,error}=await db.auth.signInWithPassword({email,password});
+if(error)throw error;
+if(data.user.id!==ADMIN_UID){
+await db.auth.signOut();
+throw new Error("Access denied. This is not the authorized admin account.");
+}
+message("Login successful.");
+await checkSession();
+}catch(e){message("Login failed: "+e.message);}
+finally{$("login").disabled=false;}
+};
+
+$("logout").onclick=async()=>{
+await db.auth.signOut();
+currentUser=null;
+$("dashboard").hidden=true;
+$("loginBox").hidden=false;
+message("Logged out.");
+};
+
+function resetForm(){
+$("recordId").value="";
+$("passport").value="";
+$("summary").value="";
+$("details").value="";
+$("files").value="";
+$("formTitle").textContent="Add New Record";
+$("save").textContent="Save Record";
+$("cancel").hidden=true;
+}
+$("cancel").onclick=resetForm;
+
+$("save").onclick=async()=>{
+if(!currentUser){message("Please login first.");return;}
+const passport=$("passport").value.trim();
+if(!passport){message("Passport number is required.");return;}
+
+$("save").disabled=true;
+message("Saving record...");
+
+try{
+let id=$("recordId").value;
+const values={
+passport_number:passport,
+summary:$("summary").value.trim(),
+details:$("details").value.trim(),
+updated_at:new Date().toISOString()
+};
+
+if(id){
+const {error}=await db.from("visa_records").update(values).eq("id",id);
+if(error)throw error;
+}else{
+const {data,error}=await db.from("visa_records").insert(values).select("id").single();
+if(error)throw error;
+id=data.id;
+}
+
+const selected=Array.from($("files").files);
+for(const file of selected){
+if(!(file.type.startsWith("image/")||file.type==="application/pdf"))
+throw new Error("Only image and PDF files are allowed.");
+if(file.size>50*1024*1024)
+throw new Error("Each file must be 50 MB or smaller.");
+
+const safeName=file.name.replace(/[^a-zA-Z0-9._-]/g,"_");
+const path=id+"/"+crypto.randomUUID()+"_"+safeName;
+
+const {error:uploadError}=await db.storage.from("visa-documents").upload(path,file);
+if(uploadError)throw uploadError;
+
+const {error:metaError}=await db.from("visa_record_files").insert({
+record_id:id,
+file_name:file.name,
+file_path:path,
+file_type:file.type
+});
+if(metaError)throw metaError;
+}
+
+message("Record saved successfully.");
+resetForm();
+await loadRecords();
+}catch(e){
+message("Error: "+e.message);
+}finally{
+$("save").disabled=false;
+}
+};
+
+async function loadRecords(){
+if(!currentUser)return;
+const term=$("search").value.trim();
+let query=db.from("visa_records").select("*").order("created_at",{ascending:false}).limit(100);
+if(term)query=query.ilike("passport_number","%"+term+"%");
+const {data,error}=await query;
+if(error){message("Could not load records: "+error.message);return;}
+
+$("records").replaceChildren();
+for(const record of data||[]){
+const card=document.createElement("div");
+card.className="record";
+
+const heading=document.createElement("h4");
+heading.textContent="Passport: "+record.passport_number;
+
+const summary=document.createElement("p");
+summary.textContent=record.summary||"";
+
+const details=document.createElement("p");
+details.textContent=record.details||"";
+
+const edit=document.createElement("button");
+edit.textContent="Edit";
+edit.onclick=()=>{
+$("recordId").value=record.id;
+$("passport").value=record.passport_number;
+$("summary").value=record.summary||"";
+$("details").value=record.details||"";
+$("formTitle").textContent="Edit Record";
+$("save").textContent="Update Record";
+$("cancel").hidden=false;
+window.scrollTo({top:0,behavior:"smooth"});
+};
+
+const del=document.createElement("button");
+del.textContent="Delete";
+del.className="danger";
+del.onclick=async()=>{
+if(!confirm("Delete this record and its files?"))return;
+const {data:files,error:fileError}=await db.from("visa_record_files").select("file_path").eq("record_id",record.id);
+if(fileError){message(fileError.message);return;}
+const paths=(files||[]).map(f=>f.file_path);
+if(paths.length){
+const {error}=await db.storage.from("visa-documents").remove(paths);
+if(error){message(error.message);return;}
+}
+const {error:metaError}=await db.from("visa_record_files").delete().eq("record_id",record.id);
+if(metaError){message(metaError.message);return;}
+const {error}=await db.from("visa_records").delete().eq("id",record.id);
+if(error){message(error.message);return;}
+message("Record deleted.");
+await loadRecords();
+};
+
+const view=document.createElement("button");
+view.textContent="View Files";
+view.className="secondary";
+view.onclick=async()=>{
+const {data:files,error}=await db.from("visa_record_files").select("*").eq("record_id",record.id);
+if(error){message(error.message);return;}
+const list=document.createElement("div");
+for(const f of files||[]){
+const p=document.createElement("p");
+const {data:urlData,error:urlError}=await db.storage.from("visa-documents").createSignedUrl(f.file_path,300);
+if(urlError){p.textContent=f.file_name+" (cannot open)";}
+else{
+const a=document.createElement("a");
+a.href=urlData.signedUrl;
+a.target="_blank";
+a.rel="noopener";
+a.textContent=f.file_name;
+p.appendChild(a);
+}
+list.appendChild(p);
+}
+card.appendChild(list);
+};
+
+card.append(heading,summary,details,edit,del,view);
+$("records").appendChild(card);
+}
+}
+
+$("find").onclick=loadRecords;
+$("showAll").onclick=()=>{$("search").value="";loadRecords();};
+$("search").addEventListener("keydown",e=>{if(e.key==="Enter")loadRecords();});
+
+await checkSession();
+})();
+</script>
+</body>
+</html>
