@@ -74,6 +74,35 @@ let currentUser=null;
 
 function message(t){$("message").textContent=t;}
 
+async function createShareLink(recordId){
+  if(!currentUser){
+    message("Please login first.");
+    return;
+  }
+
+  message("Creating share link...");
+
+  try{
+    const {data,error}=await db.functions.invoke("customer-share",{
+      body:{
+        action:"create",
+        record_id:recordId
+      }
+    });
+
+    if(error) throw error;
+    if(!data || !data.success || !data.share_url){
+      throw new Error(data?.error || "Could not create share link.");
+    }
+
+    await navigator.clipboard.writeText(data.share_url);
+    message("Share Link created and copied successfully: "+data.share_url);
+
+  }catch(e){
+    message("Share Link error: "+e.message);
+  }
+}
+
 async function checkSession(){
 const {data,error}=await db.auth.getSession();
 if(error){message(error.message);return;}
@@ -265,6 +294,9 @@ list.appendChild(p);
 card.appendChild(list);
 };
 
+const share=document.createElement("button");
+share.textContent="Create Share Link";
+share.onclick=()=>createShareLink(record.id);
 card.append(heading,summary,details,edit,del,view);
 $("records").appendChild(card);
 }
