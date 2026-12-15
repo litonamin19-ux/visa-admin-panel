@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Visa Immigration Center - Customer Documents</title>
+<style>
+body{font-family:Arial,sans-serif;background:#f5f7f6;color:#222;margin:0;padding:20px}
+.wrap{max-width:800px;margin:25px auto}
+header{background:#075b46;color:white;padding:20px;border-radius:10px}
+.box{background:white;border:1px solid #ddd;border-radius:10px;padding:20px;margin-top:20px;overflow-wrap:anywhere}
+.file{padding:12px 0;border-bottom:1px solid #ddd}
+a{color:#087f5b}
+#message{overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<h2>Visa Immigration Center</h2>
+<p>Customer Document Portal</p>
+</header>
+
+<div class="box" id="content">
+<p id="message">Verifying your secure link...</p>
+</div>
+</div>
+
+<script>
+(async()=>{
+const SUPABASE_URL="https://yhazqomkgvkhyiimlxwa.supabase.co";
+const SUPABASE_KEY="sb_publishable_6UGicUskV6BY5nWmpAeiWg_uO934oTc";
+const FUNCTION_URL=SUPABASE_URL+"/functions/v1/customer-share";
+
+const content=document.getElementById("content");
+const token=new URLSearchParams(location.search).get("token");
+
+function showError(text){
+content.replaceChildren();
+const p=document.createElement("p");
+p.textContent=text;
+content.appendChild(p);
+}
+
+if(!token){
+showError("Invalid or missing document link.");
+return;
+}
+
+try{
+const response=await fetch(FUNCTION_URL,{
+method:"POST",
+headers:{
+"Content-Type":"application/json",
+"apikey":SUPABASE_KEY,
+"Authorization":"Bearer "+SUPABASE_KEY
+},
+body:JSON.stringify({action:"view",token})
+});
+
+const result=await response.json();
+
+if(!response.ok||!result.success){
+throw new Error(result.error||"Invalid or expired link.");
+}
+
+content.replaceChildren();
+
+const title=document.createElement("h3");
+title.textContent="Your Document Information";
+content.appendChild(title);
+
+const passport=document.createElement("p");
+passport.textContent="Passport Number: "+result.record.passport_number;
+content.appendChild(passport);
+
+const summary=document.createElement("p");
+summary.textContent="Summary: "+(result.record.summary||"");
+content.appendChild(summary);
+
+const details=document.createElement("p");
+details.textContent="Details: "+(result.record.details||"");
+content.appendChild(details);
+
+const heading=document.createElement("h3");
+heading.textContent="Your Photos and PDF Documents";
+content.appendChild(heading);
+
+if(!result.files||result.files.length===0){
+const p=document.createElement("p");
+p.textContent="No documents available.";
+content.appendChild(p);
+}else{
+for(const file of result.files){
+const item=document.createElement("div");
+item.className="file";
+
+const link=document.createElement("a");
+link.href=file.url;
+link.target="_blank";
+link.rel="noopener noreferrer";
+link.textContent="Open "+file.file_name;
+
+item.appendChild(link);
+content.appendChild(item);
+}
+}
+
+}catch(error){
+showError("Unable to open document: "+error.message);
+}
+})();
+</script>
+</body>
+</html>
